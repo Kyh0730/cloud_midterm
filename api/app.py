@@ -1,14 +1,6 @@
-# Flask API를 완성하세요.
-# 요구사항:
-# - 데이터 파일 경로: /app/data/expenses.json  (초기 내용: [])
-# - GET  /api/records   : 저장된 데이터를 JSON으로 반환
-# - POST /api/records   : {title, amount, date} 저장 (유효성 검사 포함)
-# - GET  /api/summary   : {count, total} 반환
-# - GET  /api/download  : expenses.json 파일 다운로드
-
-from flask import Flask  #, request, jsonify, send_file
+from flask import Flask, request, jsonify, send_file, abort
 from pathlib import Path
-import json, os
+import json
 
 app = Flask(__name__)
 
@@ -17,27 +9,62 @@ DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
 if not DATA_PATH.exists():
     DATA_PATH.write_text("[]", encoding="utf-8")
 
-@app.get("/healthz")
-def healthz():
-    return "ok", 200
+def read_data():
+    try:
+        content = DATA_PATH.read_text(encoding="utf-8")
+        if not content:
+            return []
+        return json.loads(content)
+    except (json.JSONDecodeError, FileNotFoundError):
+        return []
 
-# 아래 엔드포인트들을 구현하세요. ( 함수명은 임의로 지정한 내용임 )
-# @app.get("/api/records")
-# def get_records():
-#     raise NotImplementedError
+def write_data(data):
+    DATA_PATH.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
 
-# @app.post("/api/records")
-# def add_record():
-#     raise NotImplementedError
+@app.get("/api/records")
+def get_records():
+    data = read_data()
+    return jsonify(data)
 
-# @app.get("/api/summary")
-# def summary():
-#     raise NotImplementedError
+@app.post("/api/records")
+def add_record():
+    if not request.is_json:
+        abort(400, description="Request must be JSON")
+    
+    new_record = request.get_json()
+    if not new_record or 'title' not in new_record or 'amount' not in new_record:
+        abort(400, description="Missing 'title' or 'amount'")
+    
+    try:
+        amount = float(new_record['amount'])
+    except (ValueError, TypeError):
+        abort(400, description="'amount' must be a number")
 
-# @app.get("/api/download")
-# def download_json():
-#     raise NotImplementedError
+    record_to_save = {
+        'title': new_record['title'],
+        'amount': amount,
+        'date': new_record.get('date', '')
+    }
+
+    all_records = read_data()
+    all_records.append(record_to_save)
+    write_data(all_records)
+    
+    return jsonify(record_to_save), 201
+
+@app.get("/api/summary")
+def get_summary():
+    records = read_data()
+    return jsonify({
+        'count': len(records),
+        'total': sum(item.get('amount', 0) for item in records)
+    })
+
+@app.get("/api/download")
+def download_json():
+    if not DATA_PATH.exists() or DATA_PATH.stat().st_size == 0:
+        return jsonify([])
+    return send_file(DATA_PATH, as_attachment=True)
 
 if __name__ == "__main__":
-    # 적절한 포트(예: 5000)로 0.0.0.0 에서 실행
-    app.run(host="0.0.0.0", port=5000)
+    app.run(host="0.0.0.0", port=5000, debug=True)
